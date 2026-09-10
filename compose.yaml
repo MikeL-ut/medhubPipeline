@@ -1,0 +1,15 @@
+services:
+  medhub-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: medhub-pipeline:latest
+    env_file:
+      - .env
+    environment:
+      KRB5CCNAME: ${KRB5CCNAME:-FILE:/tmp/krb5cc_medhub}
+    volumes:
+      - ./logs:/app/logs
+      - ./secrets:/run/secrets:ro
+      - /etc/krb5.conf:/etc/krb5.conf:ro
+    restart: "no"

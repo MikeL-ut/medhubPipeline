@@ -1,0 +1,182 @@
+{
+  "source": {
+    "connection_string_env": "MEDHUB_SOURCE_CONNECTION_STRING",
+    "driver_env": "MEDHUB_SOURCE_DRIVER",
+    "driver": "ODBC Driver 18 for SQL Server",
+    "server_env": "MEDHUB_SOURCE_SERVER",
+    "server": "DWPRDSQL",
+    "database_env": "MEDHUB_SOURCE_DATABASE",
+    "database": "MedHubMirror",
+    "auth_env": "MEDHUB_SOURCE_AUTH",
+    "auth": "sql",
+    "user_env": "MEDHUB_SOURCE_USER",
+    "user": "swmed\\SVC_RADSSAS",
+    "password_env": "MEDHUB_SVC_PASSWORD",
+    "encrypt_env": "MEDHUB_ENCRYPT",
+    "encrypt": "yes",
+    "trust_server_certificate_env": "MEDHUB_TRUST_SERVER_CERTIFICATE",
+    "trust_server_certificate": "yes"
+  },
+  "target": {
+    "connection_string_env": "MEDHUB_TARGET_CONNECTION_STRING",
+    "driver_env": "MEDHUB_TARGET_DRIVER",
+    "driver": "ODBC Driver 18 for SQL Server",
+    "server_env": "MEDHUB_TARGET_SERVER",
+    "server": "AZMSFACACTDB01",
+    "database_env": "MEDHUB_TARGET_DATABASE",
+    "database": "RADClinicalDev",
+    "auth_env": "MEDHUB_TARGET_AUTH",
+    "auth": "trusted",
+    "user_env": "MEDHUB_TARGET_USER",
+    "password_env": "MEDHUB_TARGET_PASSWORD",
+    "encrypt_env": "MEDHUB_ENCRYPT",
+    "encrypt": "yes",
+    "trust_server_certificate_env": "MEDHUB_TRUST_SERVER_CERTIFICATE",
+    "trust_server_certificate": "yes"
+  },
+  "watermark_table": {
+    "schema": "dbo",
+    "name": "pipeline_watermark"
+  },
+  "logging": {
+    "directory": "logs",
+    "level": "INFO"
+  },
+  "batch_size": 5000,
+  "tables": [
+    {
+      "name": "Medhub_i_payers",
+      "source_schema": "rad",
+      "source_view": "vw_I_payers",
+      "target_schema": "dbo",
+      "target_table": "Medhub_i_payers",
+      "load_type": "full",
+      "primary_key": null,
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_i_programs",
+      "source_schema": "rad",
+      "source_view": "vw_I_programs",
+      "target_schema": "dbo",
+      "target_table": "Medhub_i_programs",
+      "load_type": "full",
+      "primary_key": null,
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_ref_residents_types",
+      "source_schema": "rad",
+      "source_view": "vw_Ref_residents_types",
+      "target_schema": "dbo",
+      "target_table": "Medhub_ref_residents_types",
+      "load_type": "full",
+      "primary_key": null,
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_sh_schedules",
+      "source_schema": "rad",
+      "source_view": "vw_Sh_schedules",
+      "target_schema": "dbo",
+      "target_table": "Medhub_sh_schedules",
+      "load_type": "full",
+      "primary_key": "scheduleID",
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_sh_requests",
+      "source_schema": "rad",
+      "source_view": "vw_Sh_requests",
+      "target_schema": "dbo",
+      "target_table": "Medhub_sh_requests",
+      "load_type": "delta",
+      "primary_key": "requestID",
+      "cursor_column": "date_submitted",
+      "cursor_type": "datetime",
+      "initial_watermark": "1900-01-01T00:00:00"
+    },
+    {
+      "name": "Medhub_users_residents_education",
+      "source_schema": "rad",
+      "source_view": "vw_Users_residents_education",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_residents_education",
+      "load_type": "delta",
+      "primary_key": "educationID",
+      "cursor_column": "educationID",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([educationID], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0
+    },
+    {
+      "name": "Medhub_users_residents_pg",
+      "source_schema": "rad",
+      "source_view": "vw_Users_residents_pg",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_residents_pg",
+      "load_type": "delta",
+      "primary_key": "pgID",
+      "cursor_column": "pgID",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([pgID], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0
+    },
+    {
+      "name": "Medhub_users_residents_pg_appt",
+      "source_schema": "rad",
+      "source_view": "vw_Users_residents_pg_appt",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_residents_pg_appt",
+      "load_type": "delta",
+      "primary_key": "apptID",
+      "cursor_column": "apptID",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([apptID], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0
+    },
+    {
+      "name": "Medhub_users",
+      "source_schema": "rad",
+      "source_view": "vw_Users",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users",
+      "load_type": "filtered_upsert",
+      "primary_key": "userID",
+      "cursor_column": null,
+      "cursor_type": null,
+      "source_filter": "ISNULL(password_changed,'1970-01-01') > '2000-01-01'"
+    },
+    {
+      "name": "Medhub_sh_timesheets",
+      "source_schema": "rad",
+      "source_view": "vw_Sh_timesheets",
+      "target_schema": "dbo",
+      "target_table": "Medhub_sh_timesheets",
+      "load_type": "delta",
+      "primary_key": "tsID",
+      "cursor_column": "tsID",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([tsID], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0,
+      "source_filter": "tsdate > '2026-07-01'"
+    },
+    {
+      "name": "Medhub_users_residents",
+      "source_schema": "rad",
+      "source_view": "vw_Users_residents",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_residents",
+      "load_type": "delta",
+      "primary_key": "profileID",
+      "cursor_column": "modification_date",
+      "cursor_type": "datetime",
+      "initial_watermark": "2021-01-01T00:00:00",
+      "source_filter": "modification_date > '2021-01-01'"
+    }
+  ]
+}

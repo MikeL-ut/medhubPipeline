@@ -1,0 +1,9 @@
+.env
+.venv/
+logs/
+secrets/
+__pycache__/
+*.py[cod]
+*.log
+*.keytab
+.git/
