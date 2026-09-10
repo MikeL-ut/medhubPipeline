@@ -21,6 +21,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     && rm /tmp/packages-microsoft-prod.deb \
     && apt-get update \
     && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 \
+    && mkdir -p /etc/krb5.conf.d /var/lib/sss/pubconf/krb5.include.d \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

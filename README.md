@@ -219,6 +219,8 @@ sudo docker compose build medhub-pipeline
 USE_SUDO_DOCKER=1 scripts/run_docker_medhub_pipeline.sh --dry-run
 ```
 
+If Docker reports `Included profile directory could not be read while initializing Kerberos 5 library`, rebuild the image after pulling the latest Dockerfile. The image creates the common Kerberos include directories referenced by RHEL/SSSD host configs mounted from `/etc/krb5.conf`.
+
 If the dry-run succeeds, test the exact cron path with a temporary dry-run entry:
 
 ```bash
