@@ -162,6 +162,8 @@ Only add the live daily cron line after the smoke test succeeds from cron.
 
 Docker is the recommended deployment path on `swlxrcalcwbprd1` because the host Python is 3.6.8. The image builds with Python 3.12, Microsoft ODBC Driver 18, unixODBC, and Kerberos tools. The Docker build needs outbound access to Docker Hub, Debian package repositories, and `packages.microsoft.com`, or equivalent internal mirrors/proxy configuration.
 
+For a reusable step-by-step process to deploy future Docker projects from GitHub, see [Deploy a Docker Project From GitHub to a Linux Server](docs/deploy_docker_project_from_github.md).
+
 Production path on `swlxrcalcwbprd1`:
 
 ```text
