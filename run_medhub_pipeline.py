@@ -359,7 +359,70 @@ def ensure_watermark_table(conn, config: dict[str, Any]) -> None:
     END
     """
     conn.cursor().execute(sql)
+    register_delta_tables(conn, config)
     conn.commit()
+
+
+def register_delta_tables(conn, config: dict[str, Any]) -> None:
+    """Register configured delta tables without advancing existing watermarks."""
+    sql = f"""
+    MERGE {watermark_qname(config)} AS tgt
+    USING (
+        SELECT
+            CAST(? AS sysname) AS table_name,
+            CAST(? AS sysname) AS source_view,
+            CAST(? AS sysname) AS target_table,
+            CAST(? AS sysname) AS cursor_column,
+            CAST(? AS varchar(30)) AS cursor_type,
+            CAST(? AS nvarchar(100)) AS watermark_value
+    ) AS src
+    ON tgt.table_name = src.table_name
+    WHEN MATCHED THEN UPDATE SET
+        source_view = src.source_view,
+        target_table = src.target_table,
+        cursor_column = src.cursor_column,
+        cursor_type = src.cursor_type
+    WHEN NOT MATCHED THEN INSERT (
+        table_name,
+        source_view,
+        target_table,
+        cursor_column,
+        cursor_type,
+        watermark_value
+    ) VALUES (
+        src.table_name,
+        src.source_view,
+        src.target_table,
+        src.cursor_column,
+        src.cursor_type,
+        src.watermark_value
+    );
+    """
+    cur = conn.cursor()
+    for table_cfg in config["tables"]:
+        if table_cfg.get("load_type") != "delta":
+            continue
+        initial = format_watermark(
+            parse_watermark(
+                table_cfg.get("initial_watermark"), table_cfg.get("cursor_type")
+            ),
+            table_cfg.get("cursor_type"),
+        )
+        if initial is None:
+            raise PipelineError(
+                f"Delta table '{table_cfg['name']}' requires initial_watermark."
+            )
+        cur.execute(
+            sql,
+            (
+                table_cfg["name"],
+                table_cfg["source_view"],
+                table_cfg["target_table"],
+                table_cfg["cursor_column"],
+                table_cfg["cursor_type"],
+                initial,
+            ),
+        )
 
 
 def watermark_table_exists(conn, config: dict[str, Any]) -> bool:

@@ -83,7 +83,7 @@ python run_medhub_pipeline.py --dry-run --table Medhub_sh_requests
 
 ## Live Run
 
-The live run creates `dbo.pipeline_watermark` if it does not already exist.
+The live run creates `dbo.pipeline_watermark` if it does not already exist and registers any missing delta-table watermarks from the config. Existing watermark values are preserved.
 
 ```bash
 source .venv/bin/activate
@@ -109,10 +109,16 @@ The delta tables without a reliable timestamp cursor use their primary key as th
 - `Medhub_users_residents_pg.pgID`
 - `Medhub_users_residents_pg_appt.apptID`
 - `Medhub_sh_timesheets.tsID`
+- `Medhub_users_students.studentId`
+- `Medhub_users_students_enrollment.enrollmentID`
 
 That captures new higher-ID rows idempotently. If these source views expose a reliable modification timestamp, switch `cursor_column` in the config to that timestamp to capture updates to existing IDs.
 
-These source/target ID columns are `nvarchar`; the config uses a numeric `cursor_expression` so quoted text ID values can still be compared as numeric watermarks.
+`Medhub_users_students` and `Medhub_users_students_enrollment` are explicitly insert-only loads. Because their source views have no modification timestamp, edits to already-loaded rows are not captured; only rows with a primary key above the stored watermark are extracted. Capturing updates later will require the source views to expose a reliable modification column.
+
+Every `Medhub_users_students_enrollment` extract also applies the permanent `start_date > '2021-07-01'` source filter. This fixed scope filter is applied in addition to the `enrollmentID` watermark predicate and does not advance or replace that watermark.
+
+These source ID columns are `nvarchar`; the config uses a numeric `cursor_expression` so quoted text ID values can still be compared as numeric watermarks.
 
 For `Medhub_sh_timesheets`, the required `tsdate > '2026-07-01'` filter is still applied. The cursor uses `tsID` because `tsdate` contains future dates through 2032 in the current snapshot; advancing a date watermark that far would skip later-arriving rows dated before 2032.
 

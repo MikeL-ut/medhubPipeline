@@ -177,6 +177,55 @@
       "cursor_type": "datetime",
       "initial_watermark": "2021-01-01T00:00:00",
       "source_filter": "modification_date > '2021-01-01'"
+    },
+    {
+      "name": "Medhub_i_clerkships",
+      "source_schema": "rad",
+      "source_view": "vw_i_clerkships",
+      "target_schema": "dbo",
+      "target_table": "Medhub_i_clerkships",
+      "load_type": "full",
+      "primary_key": null,
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_ref_students_types",
+      "source_schema": "rad",
+      "source_view": "vw_ref_students_types",
+      "target_schema": "dbo",
+      "target_table": "Medhub_ref_students_types",
+      "load_type": "full",
+      "primary_key": null,
+      "cursor_column": null,
+      "cursor_type": null
+    },
+    {
+      "name": "Medhub_users_students",
+      "source_schema": "rad",
+      "source_view": "vw_users_students",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_students",
+      "load_type": "delta",
+      "primary_key": "studentId",
+      "cursor_column": "studentId",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([studentId], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0
+    },
+    {
+      "name": "Medhub_users_students_enrollment",
+      "source_schema": "rad",
+      "source_view": "vw_users_students_enrollment",
+      "target_schema": "dbo",
+      "target_table": "Medhub_users_students_enrollment",
+      "load_type": "delta",
+      "primary_key": "enrollmentID",
+      "cursor_column": "enrollmentID",
+      "cursor_expression": "TRY_CONVERT(bigint, REPLACE([enrollmentID], '\"', ''))",
+      "cursor_type": "int",
+      "initial_watermark": 0,
+      "source_filter": "start_date > '2021-07-01'"
     }
   ]
 }

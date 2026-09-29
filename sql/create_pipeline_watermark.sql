@@ -13,3 +13,52 @@ BEGIN
         updated_at_utc datetime2(7) NOT NULL CONSTRAINT DF_pipeline_watermark_updated_at DEFAULT SYSUTCDATETIME()
     );
 END;
+
+MERGE [dbo].[pipeline_watermark] AS tgt
+USING (
+    VALUES
+        (
+            N'Medhub_users_students',
+            N'vw_users_students',
+            N'Medhub_users_students',
+            N'studentId',
+            'int',
+            N'0'
+        ),
+        (
+            N'Medhub_users_students_enrollment',
+            N'vw_users_students_enrollment',
+            N'Medhub_users_students_enrollment',
+            N'enrollmentID',
+            'int',
+            N'0'
+        )
+) AS src (
+    table_name,
+    source_view,
+    target_table,
+    cursor_column,
+    cursor_type,
+    watermark_value
+)
+ON tgt.table_name = src.table_name
+WHEN MATCHED THEN UPDATE SET
+    source_view = src.source_view,
+    target_table = src.target_table,
+    cursor_column = src.cursor_column,
+    cursor_type = src.cursor_type
+WHEN NOT MATCHED THEN INSERT (
+    table_name,
+    source_view,
+    target_table,
+    cursor_column,
+    cursor_type,
+    watermark_value
+) VALUES (
+    src.table_name,
+    src.source_view,
+    src.target_table,
+    src.cursor_column,
+    src.cursor_type,
+    src.watermark_value
+);
