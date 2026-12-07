@@ -7,6 +7,7 @@ This pipeline loads MedHub mirror views from `DWPRDSQL.MedHubMirror` into matchi
 - `config/medhub_tables.json` - table/view mappings, load type, primary key, cursor column, filters, and initial watermarks.
 - `run_medhub_pipeline.py` - dry-run validator and live ingestion runner.
 - `sql/create_pipeline_watermark.sql` - control table DDL for delta cursors.
+- `sql/create_medhub_pc_tables.sql` - creates the seven procedure and case log destination tables.
 - `requirements.txt` - Python dependency list.
 
 ## Credentials
@@ -91,6 +92,34 @@ python run_medhub_pipeline.py
 ```
 
 Full-load tables are truncated and reloaded each run. Delta tables read rows where the cursor column is greater than the stored watermark, merge by primary key, and update the watermark only after that table commits successfully.
+
+### Procedure and case log tables
+
+Run [the PC table setup script](sql/create_medhub_pc_tables.sql) in the destination database
+before running the loader. The script uses the `SWMSDWDBPRD11` linked server and preserves
+existing destination tables. The loader account needs permission to truncate and insert
+into the four lookup tables and permission to insert, update, and delete rows in the
+three log tables.
+
+| Load method | Destination tables |
+| --- | --- |
+| Snapshot delta over the rolling five-year window | `Medhub_pc_logs` (`logID`), `Medhub_pc_logs_procedures` (`procedureID`), `Medhub_pc_logs_diagnosis` (`diagnosisID`) |
+| Full reload of the entire lookup | `Medhub_pc_lists_procedures`, `Medhub_pc_lists_locations`, `Medhub_pc_lists_roles`, `Medhub_pc_lists_diagnosis` |
+
+The window includes procedure dates from five years before the source server's run date
+through that date. Both child views use the same set of retained parent IDs. The join
+strips the leading double quote from the parent `logID` for numeric comparison and
+preserves source values when copying rows.
+
+Each snapshot delta stages the full five-year source selection, matches rows by key,
+and applies inserts, changed rows, and removals to the destination. Rows that age out
+of the window are removed automatically. The first run fills an empty destination.
+
+The default run stages, validates, and publishes the seven tables together. With
+`--table`, the transaction covers the selected PC tables. Select all seven when
+testing a coordinated live refresh. The seven tables need no watermarks.
+
+### Existing incremental tables
 
 `Medhub_users` uses `filtered_upsert`: every run reads rows matching `ISNULL(password_changed,'1970-01-01') > '2000-01-01'` and MERGEs them by `userID` without truncating the target. This is intentional because `vw_Users` has no reliable modification timestamp, and `password_changed` includes future values through 2037, which makes it unsafe as a high-watermark cursor.
 

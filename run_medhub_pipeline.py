@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -590,9 +591,14 @@ def validate_table_mapping(
     insert_cols, skipped_target = target_insert_columns(source_cols, target_cols)
     if not insert_cols:
         raise PipelineError("No writable target columns match source columns.")
+    if table_cfg.get("refresh_group") == "pc":
+        mapped = {col["name"] for col in insert_cols}
+        missing = [col["name"] for col in source_cols if col["name"] not in mapped]
+        if missing:
+            raise PipelineError(f"Target has no writable column for: {', '.join(missing)}.")
 
     pk = table_cfg.get("primary_key")
-    if table_cfg.get("load_type") in {"delta", "filtered_upsert"}:
+    if table_cfg.get("load_type") in {"delta", "filtered_upsert", "snapshot_delta"}:
         if not pk:
             raise PipelineError(f"{table_cfg['load_type']} load requires primary_key.")
     if table_cfg.get("load_type") == "delta":
@@ -799,6 +805,189 @@ def run_full_load(
     return {"extracted": extracted, "inserted": inserted}
 
 
+def prepare_pc_log_window(source_conn) -> None:
+    with closing(source_conn.cursor()) as cur:
+        first_day, last_day = cur.execute(
+            """
+            SELECT DATEADD(year, -5, today), today
+            FROM (VALUES (CONVERT(date, SYSDATETIME()))) AS run_date(today)
+            """
+        ).fetchone()
+        cur.execute(
+            """
+            CREATE TABLE #medhub_pc_log_window (log_id bigint NOT NULL PRIMARY KEY)
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO #medhub_pc_log_window (log_id)
+            SELECT TRY_CONVERT(bigint, CASE WHEN LEFT(logID, 1) = '"'
+                THEN STUFF(logID, 1, 1, '') ELSE logID END)
+            FROM rad.vw_pc_logs
+            WHERE TRY_CONVERT(date, procedure_date, 126) BETWEEN ? AND ?
+            """,
+            (first_day, last_day),
+        )
+    logging.info("MedHub PC procedure date window: %s through %s", first_day, last_day)
+
+
+def reconcile_pc_snapshot(
+    conn, table_cfg: dict[str, Any], stage: str, insert_cols: list[dict[str, Any]]
+) -> dict[str, int]:
+    target = qname(table_cfg["target_schema"], table_cfg["target_table"])
+    key = qident(table_cfg["primary_key"])
+    key_match = f"src.{key} = tgt.{key}"
+    columns = ", ".join(qident(col["target_name"]) for col in insert_cols)
+    source_columns = ", ".join(f"src.{qident(col['target_name'])}" for col in insert_cols)
+    update_cols = [
+        col for col in insert_cols
+        if col["target_name"].lower() != table_cfg["primary_key"].lower()
+        and not col["target_meta"]["is_identity"]
+    ]
+
+    def comparison(alias: str) -> str:
+        expressions = []
+        for col in update_cols:
+            value = f"{alias}.{qident(col['target_name'])}"
+            kind = col["target_meta"]["type_name"].lower()
+            # EXCEPT compares NULLs and cannot compare the legacy LOB types directly.
+            if kind in {"text", "ntext", "xml"}:
+                value = f"CONVERT({'varchar' if kind == 'text' else 'nvarchar'}(max), {value})"
+            # Use byte comparisons so character case and trailing spaces count as changes.
+            if kind in {"char", "varchar", "nchar", "nvarchar", "text", "ntext", "xml", "image"}:
+                expressions.append(f"CONVERT(varbinary(max), {value})")
+            else:
+                expressions.append(value)
+        return ", ".join(expressions)
+
+    deleted = fetch_one(
+        conn,
+        f"""
+        SET NOCOUNT ON;
+        DELETE tgt FROM {target} AS tgt WITH (TABLOCKX)
+        WHERE NOT EXISTS (SELECT 1 FROM {stage} AS src WHERE {key_match});
+        SELECT ROWCOUNT_BIG();
+        """,
+    )
+    updated = 0
+    if update_cols:
+        assignments = ", ".join(
+            f"{qident(col['target_name'])} = src.{qident(col['target_name'])}"
+            for col in update_cols
+        )
+        updated = fetch_one(
+            conn,
+            f"""
+            SET NOCOUNT ON;
+            UPDATE tgt SET {assignments}
+            FROM {target} AS tgt JOIN {stage} AS src ON {key_match}
+            WHERE EXISTS (SELECT {comparison('src')} EXCEPT SELECT {comparison('tgt')});
+            SELECT ROWCOUNT_BIG();
+            """,
+        )
+    set_identity_insert(conn, target, insert_cols, True)
+    try:
+        inserted = fetch_one(
+            conn,
+            f"""
+            SET NOCOUNT ON;
+            INSERT INTO {target} ({columns})
+            SELECT {source_columns} FROM {stage} AS src
+            WHERE NOT EXISTS (SELECT 1 FROM {target} AS tgt WHERE {key_match});
+            SELECT ROWCOUNT_BIG();
+            """,
+        )
+    finally:
+        set_identity_insert(conn, target, insert_cols, False)
+    return {"inserted": inserted, "updated": updated, "deleted": deleted}
+
+
+def run_pc_refresh(
+    source_conn, target_conn, tables: list[dict[str, Any]], batch_size: int
+) -> None:
+    staged = []
+    for index, table_cfg in enumerate(tables):
+        table_name = table_cfg["name"]
+        logging.info("%s: staging %s", table_name, table_cfg["load_type"])
+        insert_cols, skipped = validate_table_mapping(source_conn, target_conn, table_cfg)
+        if skipped:
+            logging.info("%s: unmapped target columns: %s", table_name, skipped)
+        stage = f"#medhub_pc_stage_{index}"
+        create_stage_table(target_conn, stage, insert_cols)
+
+        where_sql, params = source_where_clause(table_cfg, None)
+        sql = source_select_sql(table_cfg, insert_cols, where_sql)
+        extracted = 0
+        with closing(source_conn.cursor()) as cur:
+            cur.execute(sql, tuple(params))
+            while rows := cur.fetchmany(batch_size):
+                extracted += insert_batch(target_conn, stage, insert_cols, rows)
+
+        key = table_cfg.get("primary_key")
+        distinct_keys = f", COUNT_BIG(DISTINCT {qident(key)})" if key else ""
+        with closing(target_conn.cursor()) as cur:
+            counts = cur.execute(f"SELECT COUNT_BIG(*){distinct_keys} FROM {stage}").fetchone()
+        if counts[0] != extracted:
+            raise PipelineError(f"{table_name}: staging row count differs from extracted count.")
+        if key and counts[1] != extracted:
+            raise PipelineError(f"{table_name}: staged {key} contains duplicates or NULLs.")
+        staged.append((table_cfg, stage, insert_cols, extracted))
+
+    parent_stage = next(
+        (stage for table_cfg, stage, _, _ in staged if table_cfg["source_view"] == "vw_pc_logs"),
+        None,
+    )
+    if parent_stage:
+        for table_cfg, stage, _, _ in staged:
+            if table_cfg["source_view"] not in {"vw_pc_logs_procedures", "vw_pc_logs_diagnosis"}:
+                continue
+            if fetch_one(
+                target_conn,
+                f"""
+                SELECT TOP (1) 1
+                FROM {stage} AS child
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM {parent_stage} AS parent
+                    WHERE TRY_CONVERT(bigint, CASE WHEN LEFT(parent.logID, 1) = '"'
+                        THEN STUFF(parent.logID, 1, 1, '') ELSE parent.logID END)
+                        = TRY_CONVERT(bigint, child.logID)
+                )
+                """,
+            ):
+                raise PipelineError(f"{table_cfg['name']}: staging contains a row without a parent.")
+
+    published = []
+    for table_cfg, stage, insert_cols, extracted in staged:
+        target = qname(table_cfg["target_schema"], table_cfg["target_table"])
+        if table_cfg["load_type"] == "snapshot_delta":
+            changes = reconcile_pc_snapshot(target_conn, table_cfg, stage, insert_cols)
+        else:
+            columns = ", ".join(qident(col["target_name"]) for col in insert_cols)
+            with closing(target_conn.cursor()) as cur:
+                cur.execute(f"TRUNCATE TABLE {target};")
+                set_identity_insert(target_conn, target, insert_cols, True)
+                try:
+                    cur.execute(f"INSERT INTO {target} ({columns}) SELECT {columns} FROM {stage};")
+                finally:
+                    set_identity_insert(target_conn, target, insert_cols, False)
+            changes = {"inserted": extracted}
+        if count_rows(target_conn, table_cfg["target_schema"], table_cfg["target_table"]) != extracted:
+            raise PipelineError(f"{target}: destination row count differs from staged count.")
+        drop_stage_table(target_conn, stage)
+        published.append((table_cfg, extracted, changes))
+
+    target_conn.commit()
+    for table_cfg, extracted, changes in published:
+        if table_cfg["load_type"] == "snapshot_delta":
+            logging.info(
+                "%s: snapshot delta extracted=%s inserted=%s updated=%s deleted=%s",
+                table_cfg["name"], extracted, changes["inserted"], changes["updated"], changes["deleted"],
+            )
+        else:
+            logging.info("%s: full reload extracted=%s inserted=%s", table_cfg["name"], extracted, extracted)
+
+
 def run_filtered_upsert_load(
     source_conn,
     target_conn,
@@ -957,8 +1146,9 @@ def dry_run_table(source_conn, target_conn, config: dict[str, Any], table_cfg: d
             target_conn, table_cfg["target_schema"], table_cfg["target_table"]
         )
         logging.info(
-            "%s: DRY RUN full source rows=%s target rows=%s filter=%s",
+            "%s: DRY RUN %s source rows=%s target rows=%s filter=%s",
             table_cfg["name"],
+            table_cfg["load_type"],
             source_count,
             target_count,
             table_cfg.get("source_filter") or "none",
@@ -980,7 +1170,7 @@ def seed_watermark_from_target(
     dry_run: bool,
 ) -> None:
     if table_cfg["load_type"] != "delta":
-        logging.info("%s: skipping watermark seed for full-load table", table_cfg["name"])
+        logging.info("%s: skipping watermark seed for %s load", table_cfg["name"], table_cfg["load_type"])
         return
 
     validate_table_mapping(source_conn, target_conn, table_cfg)
@@ -1184,10 +1374,27 @@ def main(argv: list[str] | None = None) -> int:
                 target_conn.close()
                 return 0
 
+        pc_tables = [table for table in tables if table.get("refresh_group") == "pc"]
+        pc_started = False
         for table_cfg in tables:
             table_name = table_cfg["name"]
-            logging.info("%s: starting", table_name)
             try:
+                if table_cfg.get("refresh_group") == "pc" and not args.seed_watermarks_from_target:
+                    if pc_started:
+                        continue
+                    pc_started = True
+                    table_name = "MedHub PC refresh"
+                    if any(table.get("source_filter") for table in pc_tables):
+                        prepare_pc_log_window(source_conn)
+                    if args.dry_run:
+                        for pc_table in pc_tables:
+                            table_name = pc_table["name"]
+                            dry_run_table(source_conn, target_conn, config, pc_table)
+                    else:
+                        run_pc_refresh(source_conn, target_conn, pc_tables, batch_size)
+                        logging.info("Published %s MedHub PC table(s) in one transaction", len(pc_tables))
+                    continue
+                logging.info("%s: starting", table_name)
                 if args.seed_watermarks_from_target:
                     seed_watermark_from_target(
                         source_conn,

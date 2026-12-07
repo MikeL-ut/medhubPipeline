@@ -226,6 +226,75 @@
       "cursor_type": "int",
       "initial_watermark": 0,
       "source_filter": "start_date > '2021-07-01'"
+    },
+    {
+      "name": "Medhub_pc_logs",
+      "source_schema": "rad",
+      "source_view": "vw_pc_logs",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_logs",
+      "load_type": "snapshot_delta",
+      "refresh_group": "pc",
+      "primary_key": "logID",
+      "source_filter": "TRY_CONVERT(bigint, CASE WHEN LEFT([logID], 1) = '\"' THEN STUFF([logID], 1, 1, '') ELSE [logID] END) IN (SELECT log_id FROM #medhub_pc_log_window)"
+    },
+    {
+      "name": "Medhub_pc_logs_procedures",
+      "source_schema": "rad",
+      "source_view": "vw_pc_logs_procedures",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_logs_procedures",
+      "load_type": "snapshot_delta",
+      "refresh_group": "pc",
+      "primary_key": "procedureID",
+      "source_filter": "TRY_CONVERT(bigint, [logID]) IN (SELECT log_id FROM #medhub_pc_log_window)"
+    },
+    {
+      "name": "Medhub_pc_logs_diagnosis",
+      "source_schema": "rad",
+      "source_view": "vw_pc_logs_diagnosis",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_logs_diagnosis",
+      "load_type": "snapshot_delta",
+      "refresh_group": "pc",
+      "primary_key": "diagnosisID",
+      "source_filter": "TRY_CONVERT(bigint, [logID]) IN (SELECT log_id FROM #medhub_pc_log_window)"
+    },
+    {
+      "name": "Medhub_pc_lists_procedures",
+      "source_schema": "rad",
+      "source_view": "vw_pc_lists_procedures",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_lists_procedures",
+      "load_type": "full",
+      "refresh_group": "pc"
+    },
+    {
+      "name": "Medhub_pc_lists_locations",
+      "source_schema": "rad",
+      "source_view": "vw_pc_lists_locations",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_lists_locations",
+      "load_type": "full",
+      "refresh_group": "pc"
+    },
+    {
+      "name": "Medhub_pc_lists_roles",
+      "source_schema": "rad",
+      "source_view": "vw_pc_lists_roles",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_lists_roles",
+      "load_type": "full",
+      "refresh_group": "pc"
+    },
+    {
+      "name": "Medhub_pc_lists_diagnosis",
+      "source_schema": "rad",
+      "source_view": "vw_pc_lists_diagnosis",
+      "target_schema": "dbo",
+      "target_table": "Medhub_pc_lists_diagnosis",
+      "load_type": "full",
+      "refresh_group": "pc"
     }
   ]
 }
