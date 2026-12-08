@@ -1,6 +1,6 @@
 # MedHub Daily Incremental Ingestion
 
-This pipeline loads MedHub mirror views from `DWPRDSQL.MedHubMirror` into matching warehouse tables in `AZMSFACACTDB01.RADClinicalDev.dbo`.
+This pipeline loads MedHub mirror views from `DWPRDSQL.MedHubMirror` into the `dbo` schema of `RADClinicalDev` on `AZMSFACACTDB02.swmed.org`.
 
 ## Files
 
@@ -34,7 +34,7 @@ If the account must use integrated/Kerberos auth instead of SQL-style `UID`/`PWD
 
 The target defaults are:
 
-- Server: `AZMSFACACTDB01`
+- Server: `AZMSFACACTDB02.swmed.org`
 - Database: `RADClinicalDev`
 - Auth: trusted/integrated authentication
 
@@ -115,8 +115,10 @@ Each snapshot delta stages the full five-year source selection, matches rows by 
 and applies inserts, changed rows, and removals to the destination. Rows that age out
 of the window are removed automatically. The first run fills an empty destination.
 
-The default run stages, validates, and publishes the seven tables together. With
-`--table`, the transaction covers the selected PC tables. Select all seven when
+The default run stages the seven tables in session-local temporary tables, validates
+the staged rows, and publishes all seven in one transaction. The final tables show
+the new data after the log reports `Published 7 MedHub PC table(s) in one transaction`.
+With `--table`, the transaction covers the selected PC tables. Select all seven when
 testing a coordinated live refresh. The seven tables need no watermarks.
 
 ### Existing incremental tables

@@ -22,7 +22,7 @@
     "driver_env": "MEDHUB_TARGET_DRIVER",
     "driver": "ODBC Driver 18 for SQL Server",
     "server_env": "MEDHUB_TARGET_SERVER",
-    "server": "AZMSFACACTDB01",
+    "server": "AZMSFACACTDB02.swmed.org",
     "database_env": "MEDHUB_TARGET_DATABASE",
     "database": "RADClinicalDev",
     "auth_env": "MEDHUB_TARGET_AUTH",
